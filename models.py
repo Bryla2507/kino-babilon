@@ -1,65 +1,154 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, Text
-from sqlalchemy.orm import relationship
-from database import Base
-from sqlalchemy import Table
+from datetime import datetime
+from enum import Enum
+from typing import Optional
 
-votes_table = Table(
-    "votes",
-    Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("movie_id", Integer, ForeignKey("movies.id"), primary_key=True)
-)
+from sqlmodel import (Column, DateTime, Field, ForeignKey, Integer,
+                      Relationship, SQLModel, String)
 
-attendance_table = Table(
-    "attendance",
-    Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("seans_id", Integer, ForeignKey("seanse.id"), primary_key=True)
-)
+#
+# ENUMS
+#
 
-class Movie(Base):
-    __tablename__ = "movies"
-    id = Column(Integer, primary_key=True, index=True)
-    imdb_id = Column(String, unique=True, index=True)
-    title = Column(String)
-    plot = Column(Text, nullable=True)       # fabuła filmu
-    rating = Column(String, nullable=True)   # ocena IMDb
-    poster = Column(String, nullable=True)
 
-    voters = relationship("User", secondary=votes_table, back_populates="voted_movies")
+class SelectionMode(str, Enum):
+    OPERATOR_CHOICE = "operator_choice"
+    CURATED_VOTE = "curated_vote"
+    OPEN_VOTE = "open_vote"
 
-class User(Base):
+
+class AttendanceStatus(str, Enum):
+    ATTENDING = "attending"
+    NOT_ATTENDING = "not_attending"
+    MAYBE = "maybe"
+
+
+class MediaType(str, Enum):
+    MOVIE = "movie"
+    TV_SHOW = "tv_show"
+
+
+class MediaSource(str, Enum):
+    FILMWEB = "filmweb"
+    IMDB = "imdb"
+    OMDB = "omdb"
+    LETTERBOXD = "letterboxd"
+
+
+#
+# TABELKI
+#
+
+
+class User(SQLModel, table=True):
     __tablename__ = "users"
-    id = Column(Integer, primary_key=True, index=True)
-    username = Column(String, unique=True, index=True)
-    hashed_password = Column(String)
-    role = Column(String, default="widz")
-    plans = relationship("Plan", back_populates="user")
-    voted_movies = relationship("Movie", secondary=votes_table, back_populates="voters")
-    attendance = relationship(
-        "Seans",
-        secondary=attendance_table,
-        back_populates="attendees"
+
+    uid: int = Field(default=None, primary_key=True, index=True)
+
+    discord_id: str = Field(
+        sa_column=Column("discord_id", String, unique=True, index=True)
+    )
+    nickname: str = Field(sa_column=Column("nickname", String))
+    permission_level: int = Field(
+        sa_column=Column("permission_level", Integer, default=0)
     )
 
-class Seans(Base):
-    __tablename__ = "seanse"
-    id = Column(Integer, primary_key=True, index=True)
-    tytul = Column(String)
-    link = Column(String)
-    pokoj = Column(String)
-    data = Column(DateTime)
-    operator_id = Column(Integer, ForeignKey("users.id"))
-    archiwalny = Column(Boolean, default=False)  # nowa kolumna
-    attendees = relationship(
-        "User",
-        secondary=attendance_table,
-        back_populates="attendance"
+    # Relationships
+    created_screenings: list["Screening"] = Relationship(back_populates="creator")
+    votes: list["Vote"] = Relationship(back_populates="user")
+    attendances: list["Attendance"] = Relationship(back_populates="user")
+
+
+class Media(SQLModel, table=True):
+    __tablename__ = "media"
+
+    mid: int = Field(default=None, primary_key=True, index=True)
+
+    url: str = Field(
+        sa_column=Column("url", String, nullable=True, unique=True, index=True)
+    )
+    title: Optional[str] = Field(sa_column=Column("title", String, nullable=True))
+    year: Optional[int] = Field(sa_column=Column("year", Integer, nullable=True))
+    description: Optional[str] = Field(
+        sa_column=Column("description", String, nullable=True)
+    )
+    poster_url: Optional[str] = Field(
+        sa_column=Column("poster_url", String, nullable=True)
     )
 
-class Plan(Base):
-    __tablename__ = "plany"
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"))
-    data = Column(DateTime)
-    user = relationship("User", back_populates="plans")
+    media_type: MediaType = Field(default=MediaType.MOVIE)
+    media_source: MediaSource = Field(default=MediaSource.FILMWEB)
+
+    # Relationships
+    screening_pools: list["ScreeningVotingPool"] = Relationship(back_populates="media")
+    votes: list["Vote"] = Relationship(back_populates="media")
+
+
+class Vote(SQLModel, table=True):
+    __tablename__ = "votes"
+
+    vid: int = Field(default=None, primary_key=True, index=True)
+
+    sid: int = Field(sa_column=Column("sid", Integer, ForeignKey("screenings.sid")))
+    mid: int = Field(sa_column=Column("mid", Integer, ForeignKey("media.mid")))
+    uid: int = Field(sa_column=Column("uid", Integer, ForeignKey("users.uid")))
+    created_at: Optional[datetime] = Field(sa_column=Column("created_at", DateTime))
+
+    # Relationships
+    screening: "Screening" = Relationship(back_populates="votes")
+    user: "User" = Relationship(back_populates="votes")
+    media: "Media" = Relationship(back_populates="votes")
+
+
+class ScreeningVotingPool(SQLModel, table=True):
+    __tablename__ = "screening_voting_pool"
+
+    pool_id: int = Field(default=None, primary_key=True, index=True)
+
+    sid: int = Field(sa_column=Column("sid", Integer, ForeignKey("screenings.sid")))
+    mid: int = Field(sa_column=Column("mid", Integer, ForeignKey("media.mid")))
+
+    # Relationships
+    screening: "Screening" = Relationship(back_populates="voting_pool")
+    media: "Media" = Relationship(back_populates="screening_pools")
+
+
+class Screening(SQLModel, table=True):
+    __tablename__ = "screenings"
+
+    sid: int = Field(default=None, primary_key=True, index=True)
+
+    mid: Optional[int] = Field(
+        sa_column=Column("mid", Integer, ForeignKey("media.mid"))
+    )
+
+    creator_uid: int = Field(
+        sa_column=Column("creator_uid", Integer, ForeignKey("users.uid"))
+    )
+
+    selection_mode: SelectionMode = Field(default=SelectionMode.OPERATOR_CHOICE)
+
+    start_datetime: Optional[datetime] = Field(sa_column=Column("start_time", DateTime))
+    end_datetime: Optional[datetime] = Field(sa_column=Column("end_time", DateTime))
+    location: str = Field(sa_column=Column("location", String))
+    description: str = Field(sa_column=Column("description", String))
+
+    # Relationships
+    creator: "User" = Relationship(back_populates="created_screenings")
+    voting_pool: list["ScreeningVotingPool"] = Relationship(back_populates="screening")
+    votes: list["Vote"] = Relationship(back_populates="screening")
+    attendances: list["Attendance"] = Relationship(back_populates="screening")
+
+
+class Attendance(SQLModel, table=True):
+    __tablename__ = "attendances"
+
+    aid: int = Field(default=None, primary_key=True, index=True)
+
+    sid: int = Field(sa_column=Column("sid", Integer, ForeignKey("screenings.sid")))
+    uid: int = Field(sa_column=Column("uid", Integer, ForeignKey("users.uid")))
+    created_at: Optional[datetime] = Field(sa_column=Column("created_at", DateTime))
+    attendance_status: AttendanceStatus = Field(default=AttendanceStatus.MAYBE)
+
+    # Relationships
+    screening: "Screening" = Relationship(back_populates="attendances")
+    user: "User" = Relationship(back_populates="attendances")
